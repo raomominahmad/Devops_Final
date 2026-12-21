@@ -3,6 +3,7 @@ pipeline {
 
     options {
         skipDefaultCheckout(true)
+        disableConcurrentBuilds()
     }
 
     environment {
@@ -10,9 +11,14 @@ pipeline {
     }
 
     stages {
+
         stage('Code Fetch') {
             steps {
-                checkout scm
+                script {
+                    def scmVars = checkout scm
+                    env.GIT_BRANCH = scmVars.GIT_BRANCH
+                    env.GIT_COMMIT = scmVars.GIT_COMMIT
+                }
                 sh '''
                     echo "===== Repository Information ====="
                     echo "Repository URL : $(git config --get remote.origin.url)"
@@ -25,5 +31,78 @@ pipeline {
                 '''
             }
         }
+
+        // ---------------- BUILD (Docker as build agent) ----------------
+        stage('Build: vote (Python)') {
+            agent { docker { image 'python:3.11-slim'; reuseNode true } }
+            steps {
+                sh '''
+                    python --version
+                    python -m venv .venv-vote
+                    . .venv-vote/bin/activate
+                    pip install --no-cache-dir -r vote/requirements.txt -r vote/requirements-test.txt
+                    python -m py_compile vote/app.py
+                    echo "vote build OK"
+                '''
+            }
+        }
+
+        stage('Build: result (Node.js)') {
+            agent { docker { image 'node:18-slim'; reuseNode true } }
+            environment {
+                npm_config_cache = "${WORKSPACE}/.npm-cache"
+            }
+            steps {
+                sh '''
+                    node --version
+                    cd result
+                    npm ci
+                    node --check server.js
+                    echo "result build OK"
+                '''
+            }
+        }
+
+        stage('Build: worker (.NET)') {
+            agent { docker { image 'mcr.microsoft.com/dotnet/sdk:7.0'; reuseNode true } }
+            environment {
+                DOTNET_CLI_HOME = "${WORKSPACE}/.dotnet-home"
+                NUGET_PACKAGES = "${WORKSPACE}/.nuget"
+                DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+                DOTNET_NOLOGO = '1'
+            }
+            steps {
+                sh '''
+                    dotnet --version
+                    cd worker
+                    dotnet restore
+                    dotnet build -c Release --no-restore
+                    echo "worker build OK"
+                '''
+            }
+        }
+
+        // ---------------- UNIT TESTS ----------------
+        stage('Unit Test: vote (pytest)') {
+            agent { docker { image 'python:3.11-slim'; reuseNode true } }
+            steps {
+                sh '''
+                    rm -rf test-reports && mkdir -p test-reports
+                    . .venv-vote/bin/activate
+                    cd vote
+                    python -m pytest -v -p no:cacheprovider --junitxml=../test-reports/vote-unit-tests.xml
+                '''
+            }
+            post {
+                always {
+                    junit 'test-reports/vote-unit-tests.xml'
+                }
+            }
+        }
+    }
+
+    post {
+        success { echo 'Pipeline completed successfully.' }
+        failure { echo 'Pipeline FAILED - later stages were skipped.' }
     }
 }

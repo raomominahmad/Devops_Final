@@ -4,3 +4,12 @@ bin/
 obj/
 .vs/
 node_modules/
+# CI build artifacts
+.venv-vote/
+.npm-cache/
+.dotnet-home/
+.nuget/
+test-reports/
+worker/bin/
+worker/obj/
+result/node_modules/
