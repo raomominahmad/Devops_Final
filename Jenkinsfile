@@ -100,6 +100,37 @@ pipeline {
                 }
             }
         }
+
+        // ---------------- DOCKER IMAGES ----------------
+        stage('Docker Build & Tag') {
+            steps {
+                sh '''
+                    for svc in vote result worker; do
+                        echo "===== Building image: ${DOCKERHUB_USER}/voting-$svc ====="
+                        docker build -t ${DOCKERHUB_USER}/voting-$svc:${BUILD_NUMBER} \
+                                     -t ${DOCKERHUB_USER}/voting-$svc:latest ./$svc
+                    done
+                    docker images | grep voting-
+                '''
+            }
+        }
+
+        stage('Docker Push') {
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'dockerhub-creds',
+                                                  usernameVariable: 'DH_USER',
+                                                  passwordVariable: 'DH_TOKEN')]) {
+                    sh '''
+                        echo "$DH_TOKEN" | docker login -u "$DH_USER" --password-stdin
+                        for svc in vote result worker; do
+                            docker push ${DOCKERHUB_USER}/voting-$svc:${BUILD_NUMBER}
+                            docker push ${DOCKERHUB_USER}/voting-$svc:latest
+                        done
+                        docker logout
+                    '''
+                }
+            }
+        }
     }
 
     post {
