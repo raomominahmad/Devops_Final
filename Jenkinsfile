@@ -66,6 +66,7 @@ pipeline {
         stage('Build: worker (.NET)') {
             agent { docker { image 'mcr.microsoft.com/dotnet/sdk:7.0'; reuseNode true } }
             environment {
+                HOME = "${WORKSPACE}/.dotnet-home"
                 DOTNET_CLI_HOME = "${WORKSPACE}/.dotnet-home"
                 NUGET_PACKAGES = "${WORKSPACE}/.nuget"
                 DOTNET_CLI_TELEMETRY_OPTOUT = '1'
