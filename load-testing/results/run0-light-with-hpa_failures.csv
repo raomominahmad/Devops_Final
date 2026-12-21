@@ -1,0 +1,2 @@
+Method,Name,Error,Occurrences,First Seen,Last Seen
+POST,POST / (cast vote),RemoteDisconnected('Remote end closed connection without response'),1,2026-12-21T17:08:24Z,2026-12-21T17:08:24Z
