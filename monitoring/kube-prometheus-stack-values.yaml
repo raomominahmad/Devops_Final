@@ -1,0 +1,37 @@
+# Configuration for the kube-prometheus-stack Helm chart
+# (Prometheus + Grafana + exporters for Kubernetes monitoring)
+
+alertmanager:
+  enabled: false              # alerting is not needed for this project; saves memory
+
+# On Minikube these control-plane parts only listen on localhost, so Prometheus
+# cannot reach them and would show them as permanently DOWN. Disable them.
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeEtcd:
+  enabled: false
+kubeProxy:
+  enabled: false
+
+prometheus:
+  service:
+    type: NodePort
+    nodePort: 32090           # Prometheus UI
+  prometheusSpec:
+    scrapeInterval: 15s       # collect metrics every 15 seconds
+    retention: 2d
+    resources:
+      requests: { cpu: 200m, memory: 512Mi }
+      limits:   { memory: 1Gi }
+    # also pick up monitors created outside this Helm release (e.g. our app)
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+
+grafana:
+  service:
+    type: NodePort
+    nodePort: 32000           # Grafana UI
+  defaultDashboardsTimezone: browser
+  # admin password is set at install time with --set, NOT stored in Git
