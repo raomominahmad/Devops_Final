@@ -6,6 +6,13 @@ pipeline {
         disableConcurrentBuilds()
     }
 
+    parameters {
+        booleanParam(name: 'RUN_CLEANUP', defaultValue: true,
+                     description: 'Run the cleanup stages at the end of the pipeline')
+        string(name: 'CLEANUP_DELAY_MINUTES', defaultValue: '15',
+               description: 'Minutes to wait before cleanup (time to verify the app and monitoring)')
+    }
+
     environment {
         DOCKERHUB_USER = 'raomominahmad'
     }
@@ -201,6 +208,76 @@ pipeline {
                     NODE_IP=$(minikube ip)
                     curl -sf http://$NODE_IP:31000 | grep -q "Cats vs Dogs!" && echo "vote service OK on $NODE_IP:31000"
                     curl -sf http://$NODE_IP:31001 | grep -q "Result" && echo "result service OK on $NODE_IP:31001"
+                '''
+            }
+        }
+
+        // ---------------- MONITORING (runs on Machine 2: k8s agent) ----------------
+        stage('Deploy Monitoring (Prometheus & Grafana)') {
+            agent { label 'k8s' }
+            steps {
+                withCredentials([string(credentialsId: 'grafana-admin-password', variable: 'GRAFANA_PW')]) {
+                    sh '''
+                        helm repo add prometheus-community https://prometheus-community.github.io/helm-charts --force-update
+                        helm upgrade --install monitoring prometheus-community/kube-prometheus-stack \
+                            --version 96.9.1 \
+                            -n monitoring --create-namespace \
+                            -f monitoring/kube-prometheus-stack-values.yaml \
+                            --set-string grafana.adminPassword="$GRAFANA_PW" \
+                            --wait --timeout 10m
+                        kubectl -n monitoring create configmap voting-app-dashboard \
+                            --from-file=voting-app-dashboard.json=monitoring/voting-app-dashboard.json \
+                            --dry-run=client -o yaml | kubectl apply -f -
+                        kubectl -n monitoring label configmap voting-app-dashboard grafana_dashboard=1 --overwrite
+                        kubectl -n monitoring get pods
+                    '''
+                }
+            }
+        }
+
+        // ---------------- CLEANUP ----------------
+        stage('Cleanup Delay') {
+            when { expression { params.RUN_CLEANUP } }
+            steps {
+                echo "Waiting ${params.CLEANUP_DELAY_MINUTES} minutes before cleanup - verify the app and Grafana now."
+                script {
+                    sleep(time: params.CLEANUP_DELAY_MINUTES.toInteger(), unit: 'MINUTES')
+                }
+            }
+        }
+
+        stage('Cleanup: Kubernetes & Monitoring') {
+            when { expression { params.RUN_CLEANUP } }
+            agent { label 'k8s' }
+            steps {
+                sh '''
+                    echo "Removing application: deployments, services, HPA, PVC, secret (namespace voting-app)"
+                    kubectl delete namespace voting-app --ignore-not-found --wait=true --timeout=180s
+                    echo "Removing PersistentVolume and its data"
+                    kubectl delete pv voting-db-pv --ignore-not-found
+                    minikube ssh -- sudo rm -rf /data/voting-db || true
+                    echo "Removing Prometheus and Grafana"
+                    helm uninstall monitoring -n monitoring || true
+                    kubectl delete namespace monitoring --ignore-not-found --wait=true --timeout=180s
+                    echo "===== Remaining namespaces and volumes ====="
+                    kubectl get ns
+                    kubectl get pv
+                '''
+            }
+        }
+
+        stage('Cleanup: Docker (Jenkins host)') {
+            when { expression { params.RUN_CLEANUP } }
+            steps {
+                sh '''
+                    echo "Stopping and removing application containers"
+                    docker compose -p voting-ci -f docker-compose.ci.yml down -v --remove-orphans 2>/dev/null || true
+                    docker ps -aq --filter "label=com.docker.compose.project=voting-ci" | xargs -r docker rm -f
+                    echo "Removing locally built application images"
+                    docker images --format '{{.Repository}}:{{.Tag}}' | grep "^${DOCKERHUB_USER}/voting-" | xargs -r docker rmi -f
+                    docker image prune -f
+                    echo "===== Remaining application images ====="
+                    docker images | grep "voting-" || echo "none"
                 '''
             }
         }
