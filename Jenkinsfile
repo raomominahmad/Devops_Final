@@ -115,6 +115,43 @@ pipeline {
             }
         }
 
+        // ---------------- FUNCTIONAL TESTS (Selenium) ----------------
+        stage('Functional Test (Selenium)') {
+            environment {
+                IMAGE_TAG = "${BUILD_NUMBER}"
+                COMPOSE_PROJECT_NAME = 'voting-ci'
+            }
+            steps {
+                sh '''
+                    export HOST_UID=$(id -u) HOST_GID=$(id -g)
+                    rm -rf functional-tests/reports
+                    mkdir -p functional-tests/reports/screenshots
+                    docker compose -f docker-compose.ci.yml down -v --remove-orphans || true
+                    docker compose -f docker-compose.ci.yml up -d --wait --wait-timeout 180
+                    docker compose -f docker-compose.ci.yml ps
+                    docker compose -f docker-compose.ci.yml run --rm tests
+                '''
+            }
+            post {
+                always {
+                    sh '''
+                        docker compose -f docker-compose.ci.yml logs --no-color > functional-tests/reports/app-logs.txt 2>&1 || true
+                        docker compose -f docker-compose.ci.yml down -v --remove-orphans || true
+                    '''
+                    junit allowEmptyResults: true, testResults: 'functional-tests/reports/selenium-results.xml'
+                    publishHTML(target: [
+                        reportName: 'Selenium Functional Test Report',
+                        reportDir: 'functional-tests/reports',
+                        reportFiles: 'selenium-report.html',
+                        keepAll: true,
+                        alwaysLinkToLastBuild: true,
+                        allowMissing: true
+                    ])
+                    archiveArtifacts artifacts: 'functional-tests/reports/**', allowEmptyArchive: true
+                }
+            }
+        }
+
         stage('Docker Push') {
             steps {
                 withCredentials([usernamePassword(credentialsId: 'dockerhub-creds',

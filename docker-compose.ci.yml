@@ -1,0 +1,81 @@
+# CI compose file used by Jenkins for Selenium functional tests.
+# Runs the exact images built in this pipeline run (tag = IMAGE_TAG).
+services:
+  vote:
+    image: ${DOCKERHUB_USER}/voting-vote:${IMAGE_TAG}
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    networks: [front-tier, back-tier]
+
+  result:
+    image: ${DOCKERHUB_USER}/voting-result:${IMAGE_TAG}
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    networks: [front-tier, back-tier]
+
+  worker:
+    image: ${DOCKERHUB_USER}/voting-worker:${IMAGE_TAG}
+    depends_on:
+      redis:
+        condition: service_healthy
+      db:
+        condition: service_healthy
+    networks: [back-tier]
+
+  redis:
+    image: redis:alpine
+    volumes:
+      - "./healthchecks:/healthchecks"
+    healthcheck:
+      test: /healthchecks/redis.sh
+      interval: 5s
+    networks: [back-tier]
+
+  db:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: "postgres"
+      POSTGRES_PASSWORD: "postgres"
+    volumes:
+      - "./healthchecks:/healthchecks"
+    healthcheck:
+      test: /healthchecks/postgres.sh
+      interval: 5s
+    networks: [back-tier]
+
+  selenium:
+    image: selenium/standalone-chrome:latest
+    shm_size: 2gb
+    networks: [front-tier]
+
+  tests:
+    image: python:3.11-slim
+    profiles: ["test"]
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    working_dir: /tests
+    environment:
+      HOME: /tmp
+      PYTHONDONTWRITEBYTECODE: "1"
+      SELENIUM_URL: http://selenium:4444
+      VOTE_URL: http://vote
+      RESULT_URL: http://result
+    volumes:
+      - ./functional-tests:/tests
+    command: ["sh", "-c", "pip install --user --no-cache-dir --no-warn-script-location -q -r requirements.txt && python -m pytest -v -p no:cacheprovider --junitxml=reports/selenium-results.xml --html=reports/selenium-report.html --self-contained-html"]
+    networks: [front-tier]
+
+networks:
+  front-tier:
+  back-tier:
