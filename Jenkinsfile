@@ -257,7 +257,11 @@ pipeline {
                     kubectl delete pv voting-db-pv --ignore-not-found
                     minikube ssh -- sudo rm -rf /data/voting-db || true
                     echo "Removing Prometheus and Grafana"
-                    helm uninstall monitoring -n monitoring || true
+                    # Delete Prometheus objects while the operator still runs, so it clears their finalizers
+                    kubectl -n monitoring delete prometheus,alertmanager --all --ignore-not-found --wait=true --timeout=120s || true
+                    helm uninstall monitoring -n monitoring --wait || true
+                    # Safety net: clear any finalizer that is still left
+                    for r in $(kubectl -n monitoring get prometheus,alertmanager -o name 2>/dev/null); do kubectl -n monitoring patch $r --type=merge -p '{"metadata":{"finalizers":[]}}'; done
                     kubectl delete namespace monitoring --ignore-not-found --wait=true --timeout=180s
                     echo "===== Remaining namespaces and volumes ====="
                     kubectl get ns
