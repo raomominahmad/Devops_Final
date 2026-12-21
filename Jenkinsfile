@@ -182,9 +182,9 @@ pipeline {
                     done
                     grep -h "image:" k8s-rendered/*.yaml
 
-                    kubectl -n voting-app annotate deployment vote result worker kubernetes.io/change-cause="Jenkins build ${BUILD_NUMBER}" --overwrite 2>/dev/null || true
                     kubectl apply -f k8s-rendered/00-namespace.yaml
                     kubectl apply -f k8s-rendered/
+                    kubectl -n voting-app annotate deployment vote result worker kubernetes.io/change-cause="Jenkins build ${BUILD_NUMBER}" --overwrite 2>/dev/null || true
 
                     for d in vote result worker db redis; do
                         kubectl -n voting-app rollout status deployment/$d --timeout=240s
