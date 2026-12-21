@@ -6,7 +6,6 @@ metadata:
   labels:
     app: vote
 spec:
-  replicas: 2
   minReadySeconds: 5
   strategy:
     type: RollingUpdate

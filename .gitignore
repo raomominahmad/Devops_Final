@@ -14,3 +14,4 @@ worker/bin/
 worker/obj/
 result/node_modules/
 functional-tests/reports/
+k8s-rendered/

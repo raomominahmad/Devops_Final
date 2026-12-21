@@ -168,6 +168,41 @@ pipeline {
                 }
             }
         }
+
+        // ---------------- DEPLOY (runs on Machine 2: k8s agent) ----------------
+        stage('Deploy to Kubernetes') {
+            agent { label 'k8s' }
+            steps {
+                checkout scm
+                sh '''
+                    echo "Deploying build ${BUILD_NUMBER} on $(hostname)"
+                    rm -rf k8s-rendered && mkdir -p k8s-rendered
+                    for f in k8s/*.yaml; do
+                        sed "s#\\(${DOCKERHUB_USER}/voting-[a-z]*\\):latest#\\1:${BUILD_NUMBER}#" "$f" > "k8s-rendered/$(basename "$f")"
+                    done
+                    grep -h "image:" k8s-rendered/*.yaml
+
+                    kubectl apply -f k8s-rendered/00-namespace.yaml
+                    kubectl apply -f k8s-rendered/
+
+                    for d in vote result worker db redis; do
+                        kubectl -n voting-app rollout status deployment/$d --timeout=240s
+                    done
+                '''
+            }
+        }
+
+        stage('Verify Deployment') {
+            agent { label 'k8s' }
+            steps {
+                sh '''
+                    kubectl -n voting-app get deploy,pods,svc,pvc,hpa -o wide
+                    NODE_IP=$(minikube ip)
+                    curl -sf http://$NODE_IP:31000 | grep -q "Cats vs Dogs!" && echo "vote service OK on $NODE_IP:31000"
+                    curl -sf http://$NODE_IP:31001 | grep -q "Result" && echo "result service OK on $NODE_IP:31001"
+                '''
+            }
+        }
     }
 
     post {
